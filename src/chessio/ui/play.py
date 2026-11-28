@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from chessio import coach
-from chessio.engine import HOMEMADE, Engine
+from chessio.engine import HOMEMADE, Engine, default_threads, supported_options
 from chessio.match import engine_command
 from chessio.ui.notation import figurine_line
 from chessio.ui.style import ARROW_NAMES, PALETTE, app_icon, icon, piece_icon
@@ -40,7 +40,7 @@ LEVELS = (
     ("Expert · 2400", "stockfish", 2400),
     ("Maître · 2800", "stockfish", 2800),
     ("Maximum", "stockfish", None),
-    ("Moteur maison", HOMEMADE, None),
+    ("Moteur maison · ≈ 2700", HOMEMADE, None),
 )
 SELECTED_FILL = "#f6f66980"
 TARGET_FILL = "#2563eb55"
@@ -79,18 +79,24 @@ class PlayWorker(QObject):
             self.opponent = chess.engine.SimpleEngine.popen_uci(engine_command(choice))
             if elo is not None and "UCI_LimitStrength" in self.opponent.options:
                 self.opponent.configure({"UCI_LimitStrength": True, "UCI_Elo": int(elo)})
+            elif elo is None:
+                # Pleine force (Maximum, moteur maison) : tous les cœurs sauf un.
+                self.opponent.configure(
+                    supported_options(self.opponent.options, {"Threads": default_threads()})
+                )
             if self.coach is None:
                 self.coach = Engine()
             self.ready.emit(self.opponent.id.get("name", choice))
         except Exception as exc:  # noqa: BLE001 — remonté à l'utilisateur
             self.failed.emit(f"Moteur indisponible : {exc}")
 
-    @Slot(int, str, float)
-    def play(self, generation: int, fen: str, seconds: float) -> None:
+    @Slot(int, object, float)
+    def play(self, generation: int, board: chess.Board, seconds: float) -> None:
+        """L'IA joue ; ``board`` porte toute la partie, pour qu'elle voie les répétitions."""
         if self.opponent is None or generation != self.latest:
             return
         try:
-            result = self.opponent.play(chess.Board(fen), chess.engine.Limit(time=seconds))
+            result = self.opponent.play(board, chess.engine.Limit(time=seconds))
             if result.move is not None:
                 self.ai_moved.emit(generation, result.move.uci())
         except Exception as exc:  # noqa: BLE001
@@ -148,7 +154,7 @@ class PlayWorker(QObject):
 
 class PlayWindow(QMainWindow):
     request_configure = Signal(str, object)
-    request_play = Signal(int, str, float)
+    request_play = Signal(int, object, float)
     request_evaluate = Signal(int, str, float)
     request_coach = Signal(int, str)
     request_stop = Signal()
@@ -370,7 +376,7 @@ class PlayWindow(QMainWindow):
         if self.board.turn != self.human and self.engines_ready:
             self.request_evaluate.emit(generation, self.board.fen(), 0.4)
             self.status.setText("L'IA réfléchit…")
-            self.request_play.emit(generation, self.board.fen(), 0.6)
+            self.request_play.emit(generation, self.board.copy(), 0.6)
         elif self.engines_ready:
             self.best_now = None
             self.request_coach.emit(generation, self.board.fen())

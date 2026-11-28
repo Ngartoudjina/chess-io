@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ MAX_TIME = 10.0
 DEFAULT_TIME = 2.0
 DEFAULT_HASH_MB = 256
 UPDATE_INTERVAL = 0.1  # secondes entre deux résultats provisoires
+STOP_POLL = 0.05  # secondes entre deux vérifications d'une demande d'arrêt
 
 
 HOMEMADE = "maison"  # moteur maison : version Rust (lot L4), à défaut version Python (L3)
@@ -180,7 +182,7 @@ class Engine:
             "Hash": hash_mb,
             "UCI_ShowWDL": True,  # chances de gain / nul / perte
         }
-        self._engine.configure(_supported(self._engine.options, options))
+        self._engine.configure(supported_options(self._engine.options, options))
         # Échauffement : la première recherche paie l'initialisation paresseuse du
         # moteur (table de hachage, réseau NNUE), environ 0,5 s. On la paie au
         # démarrage plutôt que sur la première demande de l'utilisateur (ENF-04).
@@ -217,8 +219,9 @@ class Engine:
         ``should_stop`` réponde vrai (bouton « Arrêter », nouvelle position…).
 
         ``on_update`` reçoit des résultats provisoires au fil de l'approfondissement ;
-        ``should_stop`` permet d'interrompre l'analyse (vérifié à chaque information
-        du moteur, soit plusieurs fois par seconde).
+        ``should_stop`` permet d'interrompre l'analyse : un fil de surveillance le consulte
+        toutes les 50 ms et arrête le moteur aussitôt, même si celui-ci ne dit rien
+        pendant une longue itération.
 
         Lève :class:`~chessio.position.InvalidPositionError` sur une position
         douteuse : on ne propose jamais de coup sur une position invalide.
@@ -242,17 +245,35 @@ class Engine:
         last_update = 0.0
         limit = chess.engine.Limit(time=time_limit) if time_limit is not None else None
         with self._engine.analysis(board, limit, multipv=multipv) as running:
-            for info in running:
-                if should_stop is not None and should_stop():
-                    stopped = True
-                    break
-                if "pv" not in info or "score" not in info:
-                    continue
-                lines[info.get("multipv", 1)] = _to_line(board, info)
-                now = time.perf_counter()
-                if on_update is not None and now - last_update >= UPDATE_INTERVAL:
-                    last_update = now
-                    on_update(Analysis(fen, _ordered(lines), now - start, partial=True))
+            requested = threading.Event()  # arrêt demandé pendant que le moteur se taisait
+            finished = threading.Event()  # analyse terminée : la surveillance s'arrête
+
+            def watch(should_stop: Callable[[], bool]) -> None:
+                while not finished.wait(STOP_POLL):
+                    if should_stop():
+                        requested.set()
+                        running.stop()  # sans danger depuis un autre fil (python-chess)
+                        return
+
+            if should_stop is not None:
+                threading.Thread(
+                    target=watch, args=(should_stop,), name="arret-analyse", daemon=True
+                ).start()
+            try:
+                for info in running:
+                    if should_stop is not None and should_stop():
+                        stopped = True
+                        break
+                    if "pv" not in info or "score" not in info:
+                        continue
+                    lines[info.get("multipv", 1)] = _to_line(board, info)
+                    now = time.perf_counter()
+                    if on_update is not None and now - last_update >= UPDATE_INTERVAL:
+                        last_update = now
+                        on_update(Analysis(fen, _ordered(lines), now - start, partial=True))
+            finally:
+                finished.set()
+            stopped = stopped or requested.is_set()
             if not stopped:
                 # Dernières lignes complètes, dans l'ordre du moteur.
                 final = [info for info in running.multipv if "pv" in info and "score" in info]
@@ -275,7 +296,7 @@ class Engine:
         self.close()
 
 
-def _supported(declared: dict, wanted: dict[str, object]) -> dict[str, object]:
+def supported_options(declared: dict, wanted: dict[str, object]) -> dict[str, object]:
     """Options que le moteur déclare, bornées à ses limites (Threads, Hash…)."""
     accepted: dict[str, object] = {}
     for name, value in wanted.items():

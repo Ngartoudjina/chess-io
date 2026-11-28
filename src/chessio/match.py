@@ -47,6 +47,23 @@ TERMINATIONS = {
 }
 
 
+def game_end(board: chess.Board) -> tuple[str, str] | None:
+    """Fin réelle de la partie, ou ``None`` : (résultat « 1-0 »…, raison).
+
+    La triple répétition et les 50 coups ne comptent qu'une fois *réalisés* : python-chess
+    déclare une nulle « réclamable » dès qu'un coup possible répéterait la position, même
+    si le camp au trait, gagnant, jouerait autre chose.
+    """
+    outcome = board.outcome()  # mat, pat, matériel insuffisant, 75 coups, 5 répétitions
+    if outcome is not None:
+        return outcome.result(), TERMINATIONS.get(outcome.termination, "fin")
+    if board.is_repetition(3):
+        return "1/2-1/2", "répétition"
+    if board.halfmove_clock >= 100:
+        return "1/2-1/2", "règle des 50 coups"
+    return None
+
+
 def engine_command(name: str) -> list[str]:
     """« maison », « stockfish » ou chemin d'un moteur UCI."""
     if name in (HOMEMADE, HOMEMADE_PYTHON):
@@ -197,14 +214,13 @@ class Match:
         board = chess.Board()
         for san in opening.split():
             board.push_san(san)
-        for engine in (white, black):
-            engine.protocol.send_line("ucinewgame")  # parties indépendantes
         limit = chess.engine.Limit(time=self.settings.seconds)
-        while not board.is_game_over(claim_draw=True) and board.ply() < MAX_PLIES:
+        while game_end(board) is None and board.ply() < MAX_PLIES:
             if self.stop_requested:
                 return None
             engine = white if board.turn == chess.WHITE else black
-            played = engine.play(board, limit, info=chess.engine.INFO_SCORE)
+            # « game » : python-chess annonce une nouvelle partie (ucinewgame) au moteur.
+            played = engine.play(board, limit, info=chess.engine.INFO_SCORE, game=index)
             san = board.san(played.move)
             board.push(played.move)
             if on_move is not None:
@@ -218,9 +234,7 @@ class Match:
                         tested_white=tested_white,
                     )
                 )
-        outcome = board.outcome(claim_draw=True)
-        result = outcome.result() if outcome else "1/2-1/2"
-        termination = TERMINATIONS.get(outcome.termination, "fin") if outcome else "limite de coups"
+        result, termination = game_end(board) or ("1/2-1/2", "limite de coups")
         points = {"1-0": 1.0, "0-1": 0.0}.get(result, 0.5)
         game = chess.pgn.Game.from_board(board)
         game.headers["Event"] = "Match Chessio"

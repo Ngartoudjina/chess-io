@@ -20,7 +20,7 @@ Le cahier des charges complet est dans
 | L1 — Chaîne minimale | Capture → coup, un thème, orientation automatique | ✅ recette passée : 20/20 captures réelles |
 | L2 — Vision robuste | Réseau des cases, tout thème, sans calibration | ✅ 21/21 captures (dont téléphone) |
 | L3 — Moteur maison v1 | Python, négamax alpha-bêta, UCI | ✅ perft exact, Elo mesuré |
-| L4 — Moteur maison v2 | Rust + shakmaty, réglage Texel | ✅ ≈ 2 400 Elo (réglage Texel à venir) |
+| L4 — Moteur maison v2 | Rust + shakmaty, réglage Texel | ✅ v0.4 : ≈ 2 700 Elo, évaluation réglée, multi-cœurs |
 | L5 — Évaluation apprise | Petit réseau NNUE | à faire |
 | L6 — Finition | AppImage, mises à jour, lanceur, documentation | 🚧 AppImage et mises à jour en place |
 
@@ -93,20 +93,53 @@ modifiable directement sous l'échiquier (Entrée pour analyser).
 
 ### Moteur maison (lots L3 et L4)
 
-Le projet a son propre moteur d'échecs, en deux versions de même logique :
+Le projet a son propre moteur d'échecs, en deux versions :
 
-- **v0.3 en Rust** (lot L4, `moteur-rs/`) : génération des coups par bitboards
-  et tables d'attaque « magiques » (shakmaty), hachage de Zobrist ; environ
-  1,3 million de positions par seconde, **≈ 2 400 Elo** ;
+- **v0.4 en Rust** (lot L4, `moteur-rs/`) : génération des coups par bitboards
+  et tables d'attaque « magiques » (shakmaty) ; **≈ 2 700 Elo** sur un seul cœur,
+  et il sait se servir de tous les cœurs (option UCI `Threads`) ;
 - **v0.2 en Python** (lot L3, `chessio/moteur/`) : sert à mettre au point les
   algorithmes, ≈ 1 700 Elo.
 
-Recherche : négamax alpha-bêta, approfondissement itératif avec fenêtres
-d'aspiration, recherche à fenêtre nulle (PVS), table de transposition, coup nul,
-réductions des coups tardifs (LMR), élagages statique et de frontière,
-quiescence, ordre des coups (MVV-LVA, coups tueurs, historique). Évaluation :
-matériel, tables pièce-case interpolées milieu / finale, pions passés, doublés et
-isolés, tours sur colonne ouverte, abri du roi, mobilité.
+Recherche (v0.4) : négamax alpha-bêta à fenêtre nulle (PVS), approfondissement
+itératif avec fenêtres d'aspiration (le meilleur coup d'une itération interrompue
+est gardé), table de transposition partagée sans verrou entre les fils (Lazy SMP),
+hachage de Zobrist incrémental, échange statique (SEE), coup nul adaptatif,
+élagages (statique, rasoir, frontière, coups tardifs, historique, SEE), réduction
+itérative interne, réductions des coups tardifs modulées par l'historique,
+quiescence sans les prises perdantes. Ordre des coups : coup de la table (essayé
+avant de générer les autres), bonnes prises, coups tueurs, coup réfutation,
+historiques papillon et de continuation, mauvaises prises.
+
+Évaluation (v0.4) : 533 caractéristiques pondérées chacune pour le milieu et la
+finale de partie : matériel, tables pièce-case, pions passés (voie libre, distance
+des rois), soutenus, doublés et isolés, paire de fous, tours sur colonne ouverte,
+abri et attaque du roi, mobilité, menaces, pièces en prise, trait. Les 1 066 poids
+sont **réglés automatiquement** (méthode Texel), hors ligne :
+`scripts/regler_evaluation.py` fait jouer le moteur contre lui-même, fait noter les
+positions calmes par Stockfish (compteur des 50 coups remis à zéro, sans quoi
+Stockfish réduit ses notes), puis ajuste les poids (descente de gradient, NumPy)
+pour que l'évaluation suive celle de Stockfish. Les caractéristiques trop rares
+gardent leur poids de départ ; l'erreur est contrôlée sur des blocs de positions
+mis de côté (une même partie ne sert pas aux deux).
+
+```bash
+.venv/bin/python scripts/regler_evaluation.py --donnees 5000  # parties + notes (≈ 1 h)
+.venv/bin/python scripts/regler_evaluation.py                 # → moteur-rs/src/params.rs
+cargo build --release --manifest-path moteur-rs/Cargo.toml
+```
+
+**Mesurer un changement** : `scripts/tournoi.py` fait jouer deux moteurs l'un
+contre l'autre, plusieurs parties à la fois, sur 300 ouvertures équilibrées jouées
+avec les deux couleurs (`scripts/ouvertures.fen`), et donne l'écart d'Elo avec son
+intervalle de confiance. `stockfish:2500` désigne Stockfish bridé à 2 500 Elo.
+Seules les fins réelles comptent (une répétition seulement « réclamable » ne termine
+pas la partie) ; un moteur qui plante perd la partie et il est relancé.
+
+```bash
+.venv/bin/python scripts/tournoi.py nouveau ancien --parties 400 --temps 0.05
+.venv/bin/python scripts/tournoi.py moteur-rs/target/release/chessio-moteur stockfish:2500 --temps 0.3
+```
 
 Les deux parlent UCI comme Stockfish. « maison » (interface : Réglages → Moteur
 d'analyse ; ligne de commande : `--moteur maison`) désigne la version Rust si
@@ -183,8 +216,14 @@ src/chessio/
   ui/                  interface PySide6 : fenêtre, composants, style, travail en arrière-plan
                        (EF-01, EF-03, EF-07, EF-09, EF-11)
   __main__.py          ligne de commande
+moteur-rs/src/         moteur maison en Rust (L4) :
+  search.rs            recherche (PVS, élagages, historiques, plusieurs fils)
+  eval.rs, params.rs   évaluation par caractéristiques et ses poids réglés
+  table.rs             table de transposition partagée sans verrou
+  main.rs              protocole UCI, perft, relevé des caractéristiques (traits)
 tests/                 pytest (règles, vision, moteur, CLI, interface hors écran)
-scripts/               téléchargement de Stockfish, recette sur captures réelles, matchs
+scripts/               téléchargement de Stockfish, recette sur captures réelles,
+                       tournois entre moteurs, réglage de l'évaluation
 ```
 
 ## Tests
@@ -235,8 +274,31 @@ Résultat de la recette L4 (13/11/2026, moteur Rust 0.3, même protocole) :
 | Match contre Stockfish bridé à 2 500 Elo (20 parties) | 8,5/20 (+7 =3 −10) |
 | **Elo estimé** (40 parties combinées) | **≈ 2 400** (2 284 à 2 521 à 95 %) |
 
-Objectif fixé après le lot L3 : plus de 2 200 Elo, atteint. Le réglage Texel de
-l'évaluation, prévu au lot L4, reste à faire.
+Objectif fixé après le lot L3 : plus de 2 200 Elo, atteint.
+
+Résultat de la version 0.4 (27/11/2026 ; `scripts/tournoi.py`, un cœur par moteur) :
+
+| Test | Résultat |
+|---|---|
+| Nouvelle recherche, contre la v0.3 (400 parties, 0,05 s/coup) | +201 Elo (+169 à +238) |
+| Évaluation réglée, contre l'évaluation v0.2 (même recherche, 400 parties) | +72 Elo (+41 à +105) |
+| **v0.4 contre v0.3** (300 parties, 0,05 s/coup) | **+306 Elo** (+259 à +363), 85 % des points |
+| Match contre Stockfish bridé à 2 600 Elo (40 parties, 0,3 s/coup) | 26/40 (+24 =4 −12) |
+| Match contre Stockfish bridé à 2 800 Elo (40 parties, 0,3 s/coup) | 13,5/40 (+5 =17 −18) |
+| **Elo estimé** (80 parties combinées) | **≈ 2 700** (2 630 à 2 760 à 95 %) |
+| Même protocole pour la v0.3 : contre Stockfish bridé à 2 400 Elo (40 parties) | 23,5/40, soit ≈ 2 460 |
+| Profondeur atteinte en 1 s (milieu de partie) | 15 à 16, contre 10 à 11 pour la v0.3 |
+| 4 fils au lieu d'un (2 s, milieu de partie) | 3,5 fois plus de positions examinées |
+
+Les deux premières lignes ont été mesurées avec un arbitrage qui déclarait nulle une
+répétition seulement réclamable ; corrigé depuis, il ne retient que les fins réelles.
+Les ancrages sur Stockfish bridé restent approximatifs (de l'ordre de ±70 Elo).
+
+Le réglage Texel de l'évaluation, prévu au lot L4, est fait : 216 974 positions
+calmes, tirées de près de 4 000 parties du moteur contre lui-même et notées par
+Stockfish (profondeur 9), ont réglé les 1 066 poids ; l'écart quadratique moyen avec
+Stockfish (après sigmoïde) passe de 0,0198 à 0,0134 sur des blocs de positions mis de
+côté.
 
 Résultat de la recette L2 (14/11/2026, sans calibration) : 21/21 positions
 (20 Chess.com + 1 capture de téléphone d'une autre application), 1 344/1 344 cases,
