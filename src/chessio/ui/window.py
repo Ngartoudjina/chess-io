@@ -10,6 +10,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -65,6 +66,9 @@ from chessio.ui.worker import Worker
 from chessio.vision.board import BoardRegion, load_image
 from chessio.vision.classify import load_model
 from chessio.vision.templates import TemplateSet
+
+SIDE_WIDTH = 380  # panneau de droite, fenêtre large
+SIDE_WIDTH_MEDIUM = 330  # … fenêtre moyenne
 
 WARNING = (
     "Chessio conseille, il ne joue jamais à votre place.\n\n"
@@ -205,7 +209,9 @@ class MainWindow(QMainWindow):
         self.my_color: chess.Color | None = None
         self.setWindowIcon(app_icon())
         self.setAcceptDrops(True)
-        self.setMinimumSize(1000, 680)
+        # Petite taille minimale : la mise en page s'adapte (voir _adapt), jusqu'à la
+        # moitié d'un écran d'ordinateur portable.
+        self.setMinimumSize(420, 480)
 
         self.templates = self._load_templates()
         self.image: np.ndarray | None = None
@@ -260,12 +266,15 @@ class MainWindow(QMainWindow):
         column.setSpacing(0)
         column.addWidget(self._build_header())
 
-        body = QHBoxLayout()
+        body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         body.setContentsMargins(18, 16, 18, 16)
         body.setSpacing(18)
         body.addLayout(self._build_left(), stretch=1)
-        body.addWidget(self._build_right())
+        self.side = self._build_right()
+        body.addWidget(self.side)
         column.addLayout(body, stretch=1)
+        self.body = body
+        self._layout_mode: tuple[str, bool] | None = None
         self.setCentralWidget(root)
         self.toast = Toast(root)
 
@@ -295,6 +304,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("AppTitle")
         subtitle = QLabel("Le meilleur coup, hors ligne")
         subtitle.setObjectName("AppSubtitle")
+        self.subtitle = subtitle
         titles.addWidget(title)
         titles.addWidget(subtitle)
         self.engine_chip = ElidedLabel()
@@ -332,6 +342,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.capture_button)
         for button in (play, paste, open_, self.menu_button):
             layout.addWidget(button)
+        # Boutons dont le libellé disparaît (icône seule) quand la place manque.
+        self.header_buttons = {play: "Jouer contre l'IA", paste: "Coller", open_: "Ouvrir"}
         return header
 
     def _build_left(self) -> QVBoxLayout:
@@ -345,6 +357,7 @@ class MainWindow(QMainWindow):
         self.panel.hint.play_requested.connect(self._open_play)
         self.status = QLabel()
         self.status.setObjectName("Status")
+        self.status.setWordWrap(True)  # ne force pas la largeur de la fenêtre
 
         fen_row = QHBoxLayout()
         fen_row.setSpacing(8)
@@ -378,7 +391,7 @@ class MainWindow(QMainWindow):
         scroll.setWidget(content)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(380)
+        scroll.setFixedWidth(SIDE_WIDTH)
         return scroll
 
     def _build_turn_card(self) -> QFrame:
@@ -1405,8 +1418,52 @@ class MainWindow(QMainWindow):
     def _show_warning(self) -> None:
         QMessageBox.information(self, "Cadre d'utilisation", WARNING)
 
+    def _adapt(self) -> None:
+        """Mise en page selon la largeur : panneau à droite, plus étroit, ou sous l'échiquier."""
+        width = self.width()
+        if width >= 1080:
+            mode = "large"
+        elif width >= 860:
+            mode = "moyen"
+        else:
+            mode = "etroit"
+        tiny = width < 640
+        if (mode, tiny) == self._layout_mode:
+            return
+        self._layout_mode = (mode, tiny)
+        narrow = mode == "etroit"
+        self.body.setDirection(
+            QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        )
+        margin = 10 if narrow else 18
+        self.body.setContentsMargins(margin, margin, margin, margin)
+        self.body.setSpacing(10 if narrow else 18)
+        if narrow:
+            # Sous l'échiquier : toute la largeur, une part de la hauteur, avec défilement.
+            self.side.setMinimumWidth(0)
+            self.side.setMaximumWidth(16_777_215)
+            self.body.setStretch(0, 3)
+            self.body.setStretch(1, 2)
+        else:
+            self.side.setFixedWidth(SIDE_WIDTH if mode == "large" else SIDE_WIDTH_MEDIUM)
+            self.body.setStretch(0, 1)
+            self.body.setStretch(1, 0)
+        icons_only = mode != "large"
+        for button, text in self.header_buttons.items():
+            button.setText("" if icons_only else text)
+            button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonIconOnly
+                if icons_only
+                else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+        self.subtitle.setVisible(not narrow)
+        self.engine_chip.setVisible(not tiny)
+        self.capture_button.setText("" if tiny else "  Capturer (F5)")
+        self.panel.hint.set_compact(narrow)
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._adapt()
         if self.toast.isVisible():
             self.toast.show_message(self.toast.text())
 

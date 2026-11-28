@@ -29,6 +29,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -491,16 +492,20 @@ class DropHint(QFrame):
         layout.setSpacing(12)
         layout.addStretch(1)
         art = QLabel()
+        self._art = art
         art.setPixmap(icon("image", PALETTE["muted"], 56).pixmap(56, 56))
         art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title = QLabel("Collez une capture de l'échiquier")
         title.setObjectName("DropTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setWordWrap(True)
         self.subtitle = QLabel()
         self.subtitle.setObjectName("Muted")
         self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.subtitle.setWordWrap(True)
-        buttons = QHBoxLayout()
+        self._layout = layout
+        buttons = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._buttons = buttons
         buttons.addStretch(1)
         paste = QPushButton(icon("paste", PALETTE["accent_text"]), "  Coller  (Ctrl+V)")
         paste.setObjectName("Primary")
@@ -520,6 +525,17 @@ class DropHint(QFrame):
         layout.addLayout(buttons)
         layout.addStretch(1)
         self.set_calibrated(True)
+
+    def set_compact(self, compact: bool) -> None:
+        """Fenêtre étroite : boutons les uns sous les autres, marges réduites."""
+        self._buttons.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        )
+        margin = 14 if compact else 32
+        self._layout.setContentsMargins(margin, margin, margin, margin)
+        # Peu de hauteur : l'essentiel seulement (titre et boutons).
+        self._art.setVisible(not compact)
+        self.subtitle.setVisible(not compact)
 
     def set_calibrated(self, calibrated: bool) -> None:
         if calibrated:

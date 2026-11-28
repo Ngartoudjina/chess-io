@@ -135,3 +135,26 @@ def test_main_window_fits_the_screen():
     fit_to_screen(window, 1320, 840)
     assert window.width() >= window.minimumWidth()
     window.close()
+
+
+def test_main_window_adapts_to_half_a_screen():
+    """Moitié d'un écran de portable : panneau sous l'échiquier, en-tête en icônes."""
+    from PySide6.QtWidgets import QBoxLayout
+
+    from chessio.ui.app import create_app
+    from chessio.ui.window import MainWindow
+
+    app = create_app([])
+    window = MainWindow()
+    window.show()
+    for width, direction in (
+        (1400, QBoxLayout.Direction.LeftToRight),
+        (700, QBoxLayout.Direction.TopToBottom),
+        (460, QBoxLayout.Direction.TopToBottom),
+    ):
+        window.resize(width, 760)
+        app.processEvents()
+        assert window.width() == width
+        assert window.body.direction() == direction
+    assert window.capture_button.text() == ""  # icône seule, sans débordement
+    window.close()

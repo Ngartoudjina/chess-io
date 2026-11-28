@@ -13,6 +13,7 @@ import chess.engine
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, Signal, Slot
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -163,7 +164,7 @@ class PlayWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Chessio — jouer contre l'IA")
         self.setWindowIcon(app_icon())
-        self.setMinimumSize(980, 680)
+        self.setMinimumSize(420, 480)  # la mise en page s'adapte (voir _adapt)
         self.board = chess.Board()
         self.human = chess.WHITE
         self.selected: chess.Square | None = None
@@ -181,7 +182,9 @@ class PlayWindow(QMainWindow):
 
     def _build(self) -> None:
         root = QWidget()
-        body = QHBoxLayout(root)
+        body = QBoxLayout(QBoxLayout.Direction.LeftToRight, root)
+        self.body = body
+        self._layout_mode: str | None = None
         body.setContentsMargins(18, 16, 18, 16)
         body.setSpacing(18)
         left = QVBoxLayout()
@@ -190,6 +193,7 @@ class PlayWindow(QMainWindow):
         self.panel.board.interactive = True
         self.panel.board.square_clicked.connect(self._on_square)
         self.status = QLabel("Démarrage des moteurs…")
+        self.status.setWordWrap(True)  # ne force pas la largeur de la fenêtre
         self.status.setObjectName("Status")
         self.moves = QLabel("")
         self.moves.setObjectName("Muted")
@@ -285,10 +289,39 @@ class PlayWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFixedWidth(410)
         body.addWidget(scroll)
+        self.side = scroll
         self.setCentralWidget(root)
         QShortcut(QKeySequence("H"), self, activated=self._ask_hint)
         QShortcut(QKeySequence.StandardKey.Undo, self, activated=self._undo)
         self._update_level_label()
+
+    def _adapt(self) -> None:
+        """Panneau à droite (fenêtre large) ou sous l'échiquier (fenêtre étroite)."""
+        width = self.width()
+        mode = "large" if width >= 1080 else "moyen" if width >= 860 else "etroit"
+        if mode == self._layout_mode:
+            return
+        self._layout_mode = mode
+        narrow = mode == "etroit"
+        self.body.setDirection(
+            QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        )
+        margin = 10 if narrow else 18
+        self.body.setContentsMargins(margin, margin, margin, margin)
+        self.body.setSpacing(10 if narrow else 18)
+        if narrow:
+            self.side.setMinimumWidth(0)
+            self.side.setMaximumWidth(16_777_215)
+            self.body.setStretch(0, 3)
+            self.body.setStretch(1, 2)
+        else:
+            self.side.setFixedWidth(410 if mode == "large" else 360)
+            self.body.setStretch(0, 1)
+            self.body.setStretch(1, 0)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (API Qt)
+        super().resizeEvent(event)
+        self._adapt()
 
     def _pick(self, other: Segmented) -> None:
         self._uncheck(other)
