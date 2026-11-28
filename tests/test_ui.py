@@ -122,3 +122,16 @@ def test_switch_to_homemade_engine(app, make_window):
     window._load_fen()
     assert pump(app, analysed(window))
     assert window.analysis.best.uci == "a1a8"
+
+
+def test_main_window_fits_the_screen():
+    """La fenêtre principale s'ajuste à l'écran (régression : un attribut masquait screen())."""
+    from chessio.ui.app import create_app
+    from chessio.ui.widgets import fit_to_screen
+    from chessio.ui.window import MainWindow
+
+    create_app([])
+    window = MainWindow()
+    fit_to_screen(window, 1320, 840)
+    assert window.width() >= window.minimumWidth()
+    window.close()

@@ -232,9 +232,11 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self.updater = Updater(self)
         self._start_worker()
-        self.screen = ScreenCapturer(self)
-        self.screen.captured.connect(self._on_screen_captured)
-        self.screen.failed.connect(lambda message: self._on_failed(self.generation, message))
+        self.screen_capture = ScreenCapturer(self)
+        self.screen_capture.captured.connect(self._on_screen_captured)
+        self.screen_capture.failed.connect(
+            lambda message: self._on_failed(self.generation, message)
+        )
         self.window_capture = WindowCapturer(self)
         self.window_capture.ready.connect(self._on_window_ready)
         self.window_capture.captured.connect(self._on_window_captured)
@@ -868,7 +870,7 @@ class MainWindow(QMainWindow):
         elif self.capture_source == "window":
             self.window_capture.request()
         else:
-            self.screen.request()
+            self.screen_capture.request()
 
     def _on_phone_captured(self, generation: int, rgb: np.ndarray) -> None:
         if generation == self.generation:
