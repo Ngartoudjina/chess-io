@@ -44,6 +44,7 @@ from chessio.recognize import (
     Recognition,
     turn_from_check,
 )
+from chessio.ui.fenetre import WindowCapturer
 from chessio.ui.notation import figurine, figurine_line
 from chessio.ui.screen import ScreenCapturer
 from chessio.ui.style import ARROW_NAMES, PALETTE, app_icon, icon, piece_icon
@@ -194,9 +195,13 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Chessio — meilleur coup")
         # Mode capture (parties contre les bots) : source et camp du joueur.
-        self.capture_source: str | None = None  # « phone » ou « screen »
+        self.capture_source: str | None = None  # « window », « phone » ou « screen »
         self.phone_serial = ""
         self.screen_zone: BoardRegion | None = None  # zone de l'écran contenant l'échiquier
+        # Zone délimitée à la main dans la fenêtre capturée, valable tant que la fenêtre
+        # garde la même taille (ses coordonnées suivent la fenêtre, même déplacée).
+        self.window_region: BoardRegion | None = None
+        self.window_region_size: tuple[int, ...] | None = None
         self.my_color: chess.Color | None = None
         self.setWindowIcon(app_icon())
         self.setAcceptDrops(True)
@@ -230,6 +235,13 @@ class MainWindow(QMainWindow):
         self.screen = ScreenCapturer(self)
         self.screen.captured.connect(self._on_screen_captured)
         self.screen.failed.connect(lambda message: self._on_failed(self.generation, message))
+        self.window_capture = WindowCapturer(self)
+        self.window_capture.ready.connect(self._on_window_ready)
+        self.window_capture.captured.connect(self._on_window_captured)
+        self.window_capture.failed.connect(self._on_window_failed)
+        self.window_capture.unavailable.connect(self._on_window_unavailable)
+        self.window_capture.cancelled.connect(self._on_window_cancelled)
+        self.window_capture.closed.connect(self._on_window_closed)
         self._show_empty()
         if offer_capture:
             QTimer.singleShot(500, self._offer_capture_mode)
@@ -310,7 +322,8 @@ class MainWindow(QMainWindow):
         self.capture_button = QPushButton(icon("target", PALETTE["accent_text"]), "  Capturer (F5)")
         self.capture_button.setObjectName("Primary")
         self.capture_button.setToolTip(
-            "Capture la partie (téléphone ou écran) et calcule le coup — parties contre les bots"
+            "Capture la partie (fenêtre de l'ordinateur ou téléphone) et calcule le coup — "
+            "parties contre les bots"
         )
         self.capture_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.capture_button.clicked.connect(self._capture)
@@ -533,7 +546,8 @@ class MainWindow(QMainWindow):
             ("paste", "Coller une capture", QKeySequence.StandardKey.Paste, self._paste),
             None,
             ("play", "Jouer contre l'IA…", QKeySequence("Ctrl+J"), self._open_play),
-            ("target", "Mode capture (téléphone ou écran)…", None, self._offer_capture_mode),
+            ("target", "Mode capture (fenêtre ou téléphone)…", None, self._offer_capture_mode),
+            ("image", "Changer de fenêtre capturée…", None, self._choose_window),
             ("crop", "Délimiter le plateau à la main…", None, self._draw_region),
             ("flip", "Retourner l'échiquier", QKeySequence("F"), self._flip),
             ("target", "Calibrer sur la position initiale (facultatif)…", None, self._recalibrate),
@@ -690,9 +704,9 @@ class MainWindow(QMainWindow):
             if local:
                 self._set_image_file(local[0])
 
-    def _set_image(self, rgb: np.ndarray) -> None:
+    def _set_image(self, rgb: np.ndarray, region: BoardRegion | None = None) -> None:
         self.image = rgb
-        self.region = None
+        self.region = region
         self.turn_explicit = False
         if self.my_color is not None:
             self.turn.set_value(self.my_color)  # à défaut d'indice contraire : à vous de jouer
@@ -710,6 +724,9 @@ class MainWindow(QMainWindow):
         dialog = RegionDialog(self.image, self)
         if dialog.exec() and dialog.region is not None:
             self.region = dialog.region
+            if self.capture_source == "window":
+                self.window_region = dialog.region
+                self.window_region_size = self.image.shape[:2]
             self._reread()
 
     # --- mode capture (parties contre les bots) ----------------------------
@@ -722,42 +739,101 @@ class MainWindow(QMainWindow):
         self.play_window.show()
 
     def _offer_capture_mode(self) -> None:
-        """Propose de capturer le téléphone branché, à défaut l'écran de l'ordinateur."""
+        """Mode capture : une fenêtre de l'ordinateur, ou le téléphone branché."""
         found = phones()
         ready = [phone for phone in found if phone.ready]
+        box = QMessageBox(self)
+        box.setWindowTitle("Mode capture")
+        box.setIcon(QMessageBox.Icon.Question)
+        text = (
+            "Où jouez-vous votre partie contre un bot ?\n\n"
+            "Sur cet ordinateur : Chessio vous présente les fenêtres ouvertes et vous "
+            "choisissez celle de votre partie. Chaque clic sur « Capturer » (F5) la "
+            "photographie, même déplacée, et calcule le meilleur coup."
+        )
         if ready:
             phone = ready[0]
-            answer = QMessageBox.question(
-                self,
-                "Téléphone connecté",
-                f"Un téléphone est connecté ({phone.model or phone.serial}).\n\n"
-                "Jouez-vous aux échecs dessus, contre un bot ? Chessio capturera son écran "
-                "à chaque clic sur « Capturer » (F5).",
+            text += f"\n\nSur le téléphone branché ({phone.model or phone.serial})."
+        elif found:
+            text += (
+                "\n\nUn téléphone est branché mais n'autorise pas encore Chessio : activez "
+                "Options pour les développeurs → Débogage USB, puis acceptez la demande."
             )
-            if answer == QMessageBox.StandardButton.Yes:
-                self.capture_source, self.phone_serial = "phone", phone.serial
-                self._ask_color()
-            return
-        if found:
-            QMessageBox.information(
-                self,
-                "Téléphone à autoriser",
-                "Un téléphone est branché mais n'autorise pas encore Chessio. Sur le "
-                "téléphone, activez Options pour les développeurs → Débogage USB, puis "
-                "acceptez la demande d'autorisation qui s'affiche.",
-            )
-            return
-        answer = QMessageBox.question(
-            self,
-            "Capture de l'écran",
-            "Aucun téléphone n'est connecté.\n\nJouez-vous aux échecs sur cet ordinateur, "
-            "contre un bot ? Vous indiquerez une fois la zone de l'écran où se trouve "
-            "l'échiquier ; chaque clic sur « Capturer » (F5) la lira.",
+        text += "\n\nRappel : uniquement contre les bots (règles de Chess.com)."
+        box.setText(text)
+        window_button = box.addButton(
+            "  Une fenêtre de l'ordinateur", QMessageBox.ButtonRole.AcceptRole
         )
-        if answer == QMessageBox.StandardButton.Yes:
-            self.capture_source, self.screen_zone = "screen", None
+        window_button.setIcon(icon("image"))
+        phone_button = None
+        if ready:
+            phone_button = box.addButton("  Le téléphone", QMessageBox.ButtonRole.AcceptRole)
+            phone_button.setIcon(icon("target"))
+        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(window_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is window_button:
+            self._choose_window()
+        elif phone_button is not None and clicked is phone_button:
+            self.window_capture.stop()
+            self.capture_source, self.phone_serial = "phone", ready[0].serial
             self._ask_color()
-            self._capture()
+
+    def _choose_window(self) -> None:
+        """GNOME présente les fenêtres ouvertes ; l'utilisateur choisit celle de sa partie."""
+        self.capture_source = "window"
+        self.window_region = self.window_region_size = None
+        self.status.setText("Choisissez la fenêtre de votre partie dans la liste de GNOME…")
+        self.window_capture.start()
+
+    def _on_window_ready(self, width: int, height: int) -> None:
+        self.status.setText("")
+        self._ask_color()
+        self._toast(
+            f"Fenêtre choisie ({width} × {height}). Appuyez sur F5 à votre tour ; "
+            "menu ⋮ → « Changer de fenêtre capturée » pour en prendre une autre."
+        )
+        self._capture()  # première lecture tout de suite
+
+    def _on_window_captured(self, rgb: np.ndarray) -> None:
+        region = self.window_region if self.window_region_size == rgb.shape[:2] else None
+        self._set_image(rgb, region)
+
+    def _on_window_failed(self, message: str) -> None:
+        if self.window_capture.active:
+            self._on_failed(self.generation, message)
+        else:
+            self.capture_source = None
+            self.status.setText("")
+            self.banner.show_message("danger", message)
+
+    def _on_window_cancelled(self) -> None:
+        self.capture_source = None
+        self.status.setText("")
+        self._toast("Aucune fenêtre choisie. « Capturer » (F5) pour recommencer.")
+
+    def _on_window_closed(self) -> None:
+        self.capture_source = None
+        self.status.setText("")
+        self._toast(
+            "La capture de la fenêtre s'est arrêtée (partage interrompu ou fenêtre fermée). "
+            "« Capturer » (F5) pour en choisir une autre."
+        )
+
+    def _on_window_unavailable(self, reason: str) -> None:
+        """Repli : sans PyGObject ni GStreamer, capture de tout l'écran et zone délimitée."""
+        QMessageBox.information(
+            self,
+            "Capture de tout l'écran",
+            "Choisir une fenêtre précise demande PyGObject et le greffon PipeWire de "
+            "GStreamer (paquets python3-gi et gstreamer1.0-pipewire), indisponibles ici "
+            f"({reason}).\n\nChessio capturera donc tout l'écran : vous indiquerez une "
+            "fois la zone de l'échiquier, puis chaque clic sur « Capturer » (F5) la lira.",
+        )
+        self.capture_source, self.screen_zone = "screen", None
+        self._ask_color()
+        self._capture()
 
     def _ask_color(self) -> None:
         box = QMessageBox(self)
@@ -779,10 +855,18 @@ class MainWindow(QMainWindow):
         if self.capture_source is None:
             self._offer_capture_mode()
             return
+        if self.capture_source == "window" and not self.window_capture.active:
+            if self.window_capture.running():
+                self._toast("Choisissez d'abord la fenêtre de votre partie dans la liste.")
+            else:
+                self._choose_window()
+            return
         generation = self._next_generation()  # interrompt une analyse en cours
         self.status.setText("Capture…")
         if self.capture_source == "phone":
             self.request_phone.emit(generation, self.phone_serial)
+        elif self.capture_source == "window":
+            self.window_capture.request()
         else:
             self.screen.request()
 
@@ -1325,6 +1409,7 @@ class MainWindow(QMainWindow):
             self.toast.show_message(self.toast.text())
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.window_capture.stop()  # ferme la session : GNOME retire son indicateur
         self._next_generation()
         self.request_stop.emit()
         self.worker_thread.quit()

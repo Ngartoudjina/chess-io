@@ -87,6 +87,24 @@ ouvrez-la (Ctrl+O). Tout le reste est automatique :
   coup n'est proposé tant qu'elle n'est pas vérifiée ; cliquez sur une case pour
   choisir la bonne pièce.
 
+**Mode capture (parties contre les bots)** : bouton « Capturer » (F5), ou menu ⋮ →
+« Mode capture ». Choisissez où vous jouez :
+
+- **Une fenêtre de l'ordinateur** : GNOME présente les fenêtres ouvertes, avec leur
+  aperçu ; choisissez celle de votre partie (navigateur, application d'échecs…) et
+  indiquez votre camp. Ensuite, chaque appui sur F5 photographie cette fenêtre, et
+  seulement elle, même déplacée ou partiellement recouverte, puis affiche le
+  meilleur coup. Tant que la capture est active, GNOME montre son indicateur de
+  partage d'écran ; menu ⋮ → « Changer de fenêtre capturée » pour en prendre une
+  autre. Si l'échiquier n'est pas trouvé, « Délimiter… » l'indique une fois : la zone
+  suit la fenêtre tant qu'elle garde sa taille. Sous Wayland, seule cette voie
+  (portail ScreenCast et PipeWire) permet de capturer une fenêtre ; elle utilise
+  PyGObject et GStreamer du système (paquets `python3-gi` et `gstreamer1.0-pipewire`,
+  présents sur Ubuntu). À défaut, Chessio capture tout l'écran et vous délimitez
+  l'échiquier une fois.
+- **Le téléphone** branché en USB (débogage USB activé) : son écran est capturé à
+  chaque appui sur F5.
+
 Raccourcis : Ctrl+V coller, Ctrl+O ouvrir, W / B trait, F retourner l'échiquier,
 Espace approfondir, Échap arrêter, Ctrl+Maj+C copier la FEN. La FEN est aussi
 modifiable directement sous l'échiquier (Entrée pour analyser).
@@ -213,6 +231,8 @@ src/chessio/
   moteur/              moteur maison v1 : évaluation, recherche, perft, protocole UCI (L3)
   engine.py            moteur UCI dans un processus séparé : analyse progressive,
                        interruptible, MultiPV, chances gain/nulle/perte (EF-08, EF-10)
+  capture_fenetre.py   capture d'une fenêtre choisie (portail ScreenCast, PipeWire) ;
+                       exécuté par le Python du système, piloté par ui/fenetre.py
   ui/                  interface PySide6 : fenêtre, composants, style, travail en arrière-plan
                        (EF-01, EF-03, EF-07, EF-09, EF-11)
   __main__.py          ligne de commande

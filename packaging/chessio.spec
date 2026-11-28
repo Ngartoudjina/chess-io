@@ -14,7 +14,11 @@ a = Analysis(
     [str(ROOT / "packaging" / "lanceur.py")],
     pathex=[str(ROOT / "src")],
     binaries=[(src, dest) for src, dest in engines if Path(src).exists()],
-    datas=collect_data_files("chessio") + collect_data_files("chess"),
+    # capture_fenetre.py est exécuté par le Python du système (PyGObject, GStreamer) :
+    # il doit rester un fichier source, hors de l'archive compilée.
+    datas=collect_data_files("chessio")
+    + collect_data_files("chess")
+    + [(str(ROOT / "src" / "chessio" / "capture_fenetre.py"), "chessio")],
     hiddenimports=["chessio.moteur.uci", "PySide6.QtSvg", "PySide6.QtDBus"],
     excludes=["tkinter", "pytest", "ruff"],
 )
