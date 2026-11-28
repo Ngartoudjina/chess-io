@@ -501,13 +501,32 @@ class MainWindow(QMainWindow):
             buttons.addWidget(button)
         layout.addLayout(row)
         layout.addLayout(buttons)
+
+        # Partie en cours (mode capture) : camp du joueur, modifiable, et nouvelle partie.
+        self.game_box = QWidget()
+        self.game_box.setObjectName("Transparent")
+        game = QVBoxLayout(self.game_box)
+        game.setContentsMargins(0, 6, 0, 0)
+        game.setSpacing(8)
+        game.addWidget(QLabel("Vous jouez"))
+        self.side_choice = Segmented([("○  Blancs", chess.WHITE), ("●  Noirs", chess.BLACK)])
+        self.side_choice.setToolTip("Le camp pour lequel Chessio calcule les coups")
+        self.side_choice.changed.connect(self._set_my_color)
+        game.addWidget(self.side_choice)
+        new_game = QPushButton(icon("play"), "  Nouvelle partie")
+        new_game.setToolTip("Recommencer : choisir son camp, puis capturer la nouvelle partie")
+        new_game.setCursor(Qt.CursorShape.PointingHandCursor)
+        new_game.clicked.connect(self._new_game)
+        game.addWidget(new_game)
+        self.game_box.setVisible(False)
+        layout.addWidget(self.game_box)
         return frame
 
     def _build_settings_card(self) -> QFrame:
         frame, layout = card(spacing=8)
         layout.addWidget(caption("Réglages"))
         layout.addWidget(QLabel("Moteur d'analyse"))
-        self.engine_choice = Segmented([("Stockfish", None), ("Maison (Python)", HOMEMADE)])
+        self.engine_choice = Segmented([("Stockfish", None), ("Maison", HOMEMADE)])
         self.engine_choice.setToolTip(
             "Stockfish : le plus fort. Maison : le moteur du projet (lot L3), bien plus faible."
         )
@@ -563,6 +582,7 @@ class MainWindow(QMainWindow):
             ("play", "Jouer contre l'IA…", QKeySequence("Ctrl+J"), self._open_play),
             ("target", "Mode capture (fenêtre ou téléphone)…", None, self._offer_capture_mode),
             ("image", "Changer de fenêtre capturée…", None, self._choose_window),
+            ("play", "Nouvelle partie", QKeySequence("Ctrl+N"), self._new_game),
             ("crop", "Délimiter le plateau à la main…", None, self._draw_region),
             ("flip", "Retourner l'échiquier", QKeySequence("F"), self._flip),
             ("target", "Calibrer sur la position initiale (facultatif)…", None, self._recalibrate),
@@ -795,6 +815,42 @@ class MainWindow(QMainWindow):
             self.capture_source, self.phone_serial = "phone", ready[0].serial
             self._ask_color()
 
+    def _update_game_box(self) -> None:
+        self.game_box.setVisible(self.capture_source is not None and self.my_color is not None)
+
+    def _set_my_color(self, color: chess.Color) -> None:
+        """Changement de camp en cours de partie : la capture actuelle est relue."""
+        self.my_color = color
+        self.side_choice.set_value(color)
+        self.turn.set_value(color)
+        self.turn_explicit = False
+        self._update_game_box()
+        side = "Blancs" if color == chess.WHITE else "Noirs"
+        self._toast(f"Vous jouez les {side} : Chessio calcule désormais les coups de ce camp.")
+        if self.image is not None:
+            self._reread()
+
+    def _new_game(self) -> None:
+        """Nouvelle partie : on oublie la précédente, on redemande le camp, puis on capture."""
+        self._next_generation()
+        self._stop_progress()
+        self.image = None
+        self.board = None
+        self.recognition = None
+        self.analysis = None
+        self.lastmove = None
+        self.region = None
+        self.doubtful.clear()
+        self.verified.clear()
+        self.turn_explicit = False
+        self.fen_edit.clear()
+        self._show_empty()
+        if self.capture_source is None:
+            self._toast("Nouvelle partie : collez ou capturez la position.")
+            return
+        self._ask_color()
+        self._capture()
+
     def _choose_window(self) -> None:
         """GNOME présente les fenêtres ouvertes ; l'utilisateur choisit celle de sa partie."""
         self.capture_source = "window"
@@ -825,11 +881,13 @@ class MainWindow(QMainWindow):
 
     def _on_window_cancelled(self) -> None:
         self.capture_source = None
+        self._update_game_box()
         self.status.setText("")
         self._toast("Aucune fenêtre choisie. « Capturer » (F5) pour recommencer.")
 
     def _on_window_closed(self) -> None:
         self.capture_source = None
+        self._update_game_box()
         self.status.setText("")
         self._toast(
             "La capture de la fenêtre s'est arrêtée (partage interrompu ou fenêtre fermée). "
@@ -862,6 +920,8 @@ class MainWindow(QMainWindow):
         box.exec()
         self.my_color = chess.WHITE if box.clickedButton() is white else chess.BLACK
         self.turn.set_value(self.my_color)
+        self.side_choice.set_value(self.my_color)
+        self._update_game_box()
         side = "Blancs" if self.my_color == chess.WHITE else "Noirs"
         self._toast(f"Mode capture : vous jouez les {side}. Appuyez sur F5 à votre tour.")
 
@@ -1052,10 +1112,15 @@ class MainWindow(QMainWindow):
         if self.my_color is not None and detected and board.turn != self.my_color:
             again = QPushButton(icon("target"), "  Capturer à nouveau")
             again.clicked.connect(self._capture)
+            other = not self.my_color
+            switch = QPushButton(
+                icon("flip"), f"  En fait, je joue les {'Blancs' if other else 'Noirs'}"
+            )
+            switch.clicked.connect(lambda: self._set_my_color(other))
             self.banner.show_message(
                 "warning",
                 "C'est au bot de jouer. Capturez à nouveau (F5) après son coup.",
-                [again],
+                [again, switch],
             )
             self._clear_analysis("En attente du coup du bot.")
             return
@@ -1276,6 +1341,18 @@ class MainWindow(QMainWindow):
             self.wdl_bar.set_wdl(None)
             self.wdl_label.setText("")
             self._show_lines(())
+            if final:
+                restart = QPushButton(icon("play"), "  Nouvelle partie")
+                restart.clicked.connect(self._new_game)
+                winner = (
+                    "" if not mated else (" Les Noirs" if loser == chess.WHITE else " Les Blancs")
+                )
+                verdict = f"{winner} gagnent." if mated else " Partie nulle."
+                self.banner.show_message(
+                    "info",
+                    f"Partie terminée ({'échec et mat' if mated else 'pat'}).{verdict}",
+                    [restart],
+                )
             return
         lines = analysis.lines
         if not lines:

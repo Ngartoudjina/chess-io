@@ -158,3 +158,59 @@ def test_main_window_adapts_to_half_a_screen():
         assert window.body.direction() == direction
     assert window.capture_button.text() == ""  # icône seule, sans débordement
     window.close()
+
+
+def _pump(app, condition, timeout=20.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and not condition():
+        app.processEvents()
+        time.sleep(0.01)
+    return condition()
+
+
+def test_capture_mode_side_can_be_changed_and_game_restarted(monkeypatch):
+    """Mode capture : le camp choisi se corrige à tout moment ; « Nouvelle partie » repart."""
+    import chess
+    import numpy as np
+
+    from chessio.ui.app import create_app
+    from chessio.ui.window import MainWindow
+
+    create_app([])
+    window = MainWindow()
+    window.show()
+    window.capture_source = "window"
+    window.my_color = chess.WHITE
+    window._update_game_box()
+    assert window.game_box.isVisible()
+
+    window._set_my_color(chess.BLACK)
+    assert window.my_color == chess.BLACK
+    assert window.turn.value() == chess.BLACK and window.side_choice.value() == chess.BLACK
+
+    calls = []
+    monkeypatch.setattr(window, "_ask_color", lambda: calls.append("camp"))
+    monkeypatch.setattr(window, "_capture", lambda: calls.append("capture"))
+    window.image = np.zeros((8, 8, 3), dtype=np.uint8)
+    window._new_game()
+    assert window.image is None and window.board is None
+    assert calls == ["camp", "capture"]
+    window.close()
+
+
+def test_game_over_offers_a_new_game():
+    """Position de mat : la partie est déclarée terminée, avec « Nouvelle partie »."""
+    from chessio.ui.app import create_app
+    from chessio.ui.window import MainWindow
+
+    app = create_app([])
+    window = MainWindow()
+    window.show()
+    assert _pump(app, lambda: window.engine_ready)
+    window.fen_edit.setText("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
+    window._load_fen()
+    assert _pump(app, lambda: "Partie terminée" in window.banner._text.text())
+    assert "Noirs gagnent" in window.banner._text.text()
+    window.close()
