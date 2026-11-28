@@ -68,6 +68,7 @@ from chessio.vision.board import BoardRegion, load_image
 from chessio.vision.classify import load_model
 from chessio.vision.templates import TemplateSet
 
+AUTO_CAPTURE_MS = 3000  # capture automatique de la fenêtre ou du téléphone
 SIDE_WIDTH = 380  # panneau de droite, fenêtre large
 SIDE_WIDTH_MEDIUM = 330  # … fenêtre moyenne
 
@@ -251,6 +252,12 @@ class MainWindow(QMainWindow):
         self.window_capture.unavailable.connect(self._on_window_unavailable)
         self.window_capture.cancelled.connect(self._on_window_cancelled)
         self.window_capture.closed.connect(self._on_window_closed)
+        # Capture automatique : toutes les 3 s ; une image inchangée n'est pas relue.
+        self.auto_timer = QTimer(self)
+        self.auto_timer.setInterval(AUTO_CAPTURE_MS)
+        self.auto_timer.timeout.connect(self._auto_capture)
+        self._auto_pending = False  # une capture automatique attend sa réponse
+        self._last_signature: bytes | None = None
         self.shortcut = GlobalShortcut(self)
         self.shortcut.ready.connect(self._on_shortcut_ready)
         self.shortcut.activated.connect(self._on_shortcut)
@@ -527,6 +534,14 @@ class MainWindow(QMainWindow):
         new_game.setCursor(Qt.CursorShape.PointingHandCursor)
         new_game.clicked.connect(self._new_game)
         game.addWidget(new_game)
+        game.addWidget(QLabel("Capture"))
+        self.auto_choice = Segmented([("Automatique (3 s)", True), ("Manuelle (F5)", False)])
+        self.auto_choice.setToolTip(
+            "Automatique : la partie est capturée toutes les 3 secondes et le coup affiché "
+            "dès que c'est votre tour"
+        )
+        self.auto_choice.changed.connect(self._set_auto)
+        game.addWidget(self.auto_choice)
         self.shortcut_label = QLabel("")
         self.shortcut_label.setObjectName("Hint")
         self.shortcut_label.setWordWrap(True)
@@ -842,7 +857,44 @@ class MainWindow(QMainWindow):
             self._capture()
 
     def _update_game_box(self) -> None:
-        self.game_box.setVisible(self.capture_source is not None and self.my_color is not None)
+        playing = self.capture_source is not None and self.my_color is not None
+        self.game_box.setVisible(playing)
+        auto = self._settings.value("capture_auto", True, type=bool)
+        self.auto_choice.set_value(auto)
+        if playing and auto and self.capture_source in ("window", "phone"):
+            if not self.auto_timer.isActive():
+                self.auto_timer.start()
+        else:
+            self.auto_timer.stop()
+
+    def _set_auto(self, enabled: bool) -> None:
+        self._settings.setValue("capture_auto", enabled)
+        self._update_game_box()
+        self._toast(
+            "Capture automatique toutes les 3 secondes."
+            if enabled
+            else "Capture manuelle : F5 ou Ctrl+Alt+C à votre tour."
+        )
+
+    def _auto_capture(self) -> None:
+        """Capture discrète : pas d'analyse interrompue tant que l'image ne change pas."""
+        if self._auto_pending or self.calibrating:
+            return
+        if self.capture_source == "window" and self.window_capture.active:
+            self._auto_pending = True
+            self.window_capture.request()
+        elif self.capture_source == "phone":
+            self._auto_pending = True
+            self.request_phone.emit(self.generation, self.phone_serial)
+
+    def _accept_capture(self, rgb: np.ndarray, region: BoardRegion | None = None) -> None:
+        """Nouvelle image : relue si elle a changé (capture automatique) ou si demandée."""
+        automatic, self._auto_pending = self._auto_pending, False
+        signature = self._signature(rgb)
+        if automatic and signature == self._last_signature:
+            return  # rien n'a bougé : on garde l'analyse en cours
+        self._last_signature = signature
+        self._set_image(rgb, region)
 
     def _set_my_color(self, color: chess.Color) -> None:
         """Changement de camp en cours de partie : la capture actuelle est relue."""
@@ -869,6 +921,7 @@ class MainWindow(QMainWindow):
         self.doubtful.clear()
         self.verified.clear()
         self.turn_explicit = False
+        self._last_signature = None
         self.fen_edit.clear()
         self._show_empty()
         if self.capture_source is None:
@@ -893,11 +946,20 @@ class MainWindow(QMainWindow):
         )
         self._capture()  # première lecture tout de suite
 
+    def _signature(self, rgb: np.ndarray) -> bytes:
+        """Empreinte de l'échiquier seul (la pendule du site change sans cesse ailleurs)."""
+        known = self.recognition.region if self.recognition is not None else None
+        if known is not None and self.image is not None and self.image.shape == rgb.shape:
+            rgb = rgb[known.y : known.y + known.size, known.x : known.x + known.size]
+        step = max(1, min(rgb.shape[:2]) // 64)
+        return np.ascontiguousarray(rgb[::step, ::step]).tobytes()
+
     def _on_window_captured(self, rgb: np.ndarray) -> None:
         region = self.window_region if self.window_region_size == rgb.shape[:2] else None
-        self._set_image(rgb, region)
+        self._accept_capture(rgb, region)
 
     def _on_window_failed(self, message: str) -> None:
+        self._auto_pending = False
         if self.window_capture.active:
             self._on_failed(self.generation, message)
         else:
@@ -965,6 +1027,7 @@ class MainWindow(QMainWindow):
                 self._choose_window()
             return
         generation = self._next_generation()  # interrompt une analyse en cours
+        self._auto_pending = False  # capture demandée : relue même inchangée
         self.status.setText("Capture…")
         if self.capture_source == "phone":
             self.request_phone.emit(generation, self.phone_serial)
@@ -975,7 +1038,9 @@ class MainWindow(QMainWindow):
 
     def _on_phone_captured(self, generation: int, rgb: np.ndarray) -> None:
         if generation == self.generation:
-            self._set_image(rgb)
+            self._accept_capture(rgb)
+        else:
+            self._auto_pending = False
 
     def _on_screen_captured(self, rgb: np.ndarray) -> None:
         if self.screen_zone is None:
@@ -1060,6 +1125,7 @@ class MainWindow(QMainWindow):
         self._refresh()
 
     def _on_failed(self, generation: int, message: str) -> None:
+        self._auto_pending = False
         if generation != self.generation:
             return
         self._stop_progress()
@@ -1573,6 +1639,7 @@ class MainWindow(QMainWindow):
             self.toast.show_message(self.toast.text())
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.auto_timer.stop()
         self.window_capture.stop()  # ferme la session : GNOME retire son indicateur
         self.shortcut.stop()
         self._next_generation()

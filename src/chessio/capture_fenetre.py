@@ -195,6 +195,7 @@ class Capture:
         if self.trial:
             source = Gst.ElementFactory.make("videotestsrc")
             source.set_property("is-live", True)
+            Gst.util_set_object_arg(source, "pattern", "checkers-8")  # mire fixe
         else:
             fd, node = self.source
             source = Gst.ElementFactory.make("pipewiresrc")

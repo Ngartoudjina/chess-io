@@ -139,3 +139,37 @@ def test_global_shortcut_triggers_a_capture(monkeypatch):
     assert captures == [1]
     window.close()
     assert not window.shortcut.running()
+
+
+@gstreamer
+def test_auto_capture_rereads_only_when_the_window_changes(monkeypatch):
+    """Capture automatique : toutes les N ms, mais une image inchangée n'est pas relue."""
+    import chess
+
+    from chessio.ui.app import create_app
+    from chessio.ui.window import MainWindow
+
+    app = create_app([])
+    window = MainWindow()
+    window._settings.setValue("capture_auto", True)
+    monkeypatch.setattr(window, "_ask_color", lambda: setattr(window, "my_color", chess.WHITE))
+    reads = []
+    monkeypatch.setattr(window, "_set_image", lambda rgb, region=None: reads.append(rgb.shape))
+    window.auto_timer.setInterval(150)
+    window.window_capture.trial = True
+    window._choose_window()
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not window.window_capture.active:
+        app.processEvents()
+        time.sleep(0.01)
+    window._update_game_box()  # (le camp est fixé par le faux _ask_color)
+    assert window.auto_timer.isActive()
+    end = time.monotonic() + 2
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    assert len(reads) == 1  # mire fixe : une seule lecture malgré une dizaine de captures
+
+    window.auto_choice.changed.emit(False)  # « Manuelle (F5) »
+    assert not window.auto_timer.isActive()
+    window.close()

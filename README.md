@@ -92,9 +92,11 @@ ouvrez-la (Ctrl+O). Tout le reste est automatique :
 
 - **Une fenêtre de l'ordinateur** : GNOME présente les fenêtres ouvertes, avec leur
   aperçu ; choisissez celle de votre partie (navigateur, application d'échecs…) et
-  indiquez votre camp. Ensuite, chaque appui sur F5 photographie cette fenêtre, et
-  seulement elle, même déplacée ou partiellement recouverte, puis affiche le
-  meilleur coup. Tant que la capture est active, GNOME montre son indicateur de
+  indiquez votre camp. Chessio capture alors cette fenêtre, et seulement elle, même
+  déplacée ou partiellement recouverte, **toutes les 3 secondes** : dès que
+  l'échiquier change et que c'est à votre camp de jouer, le meilleur coup s'affiche
+  (une image inchangée n'est pas relue ; la pendule du site est ignorée). Dans la
+  carte « Capture », « Manuelle (F5) » revient à une capture par appui sur F5. Tant que la capture est active, GNOME montre son indicateur de
   partage d'écran ; menu ⋮ → « Changer de fenêtre capturée » pour en prendre une
   autre. Si l'échiquier n'est pas trouvé, « Délimiter… » l'indique une fois : la zone
   suit la fenêtre tant qu'elle garde sa taille. Sous Wayland, seule cette voie
