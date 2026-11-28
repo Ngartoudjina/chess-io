@@ -36,10 +36,11 @@ POLLUTING = (
 )
 
 
-def helper_path() -> Path:
+def helper_path(name: str = HELPER_NAME) -> Path:
+    """Programme auxiliaire livré en source (exécuté par le Python du système)."""
     if FROZEN:
-        return BUNDLE_ROOT / "chessio" / HELPER_NAME
-    return Path(__file__).resolve().parents[1] / HELPER_NAME
+        return BUNDLE_ROOT / "chessio" / name
+    return Path(__file__).resolve().parents[1] / name
 
 
 def system_python() -> str | None:

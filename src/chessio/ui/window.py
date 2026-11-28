@@ -47,6 +47,7 @@ from chessio.recognize import (
 )
 from chessio.ui.fenetre import WindowCapturer
 from chessio.ui.notation import figurine, figurine_line
+from chessio.ui.raccourci import GlobalShortcut
 from chessio.ui.screen import ScreenCapturer
 from chessio.ui.style import ARROW_NAMES, PALETTE, app_icon, icon, piece_icon
 from chessio.ui.updates import Updater, share
@@ -250,6 +251,14 @@ class MainWindow(QMainWindow):
         self.window_capture.unavailable.connect(self._on_window_unavailable)
         self.window_capture.cancelled.connect(self._on_window_cancelled)
         self.window_capture.closed.connect(self._on_window_closed)
+        self.shortcut = GlobalShortcut(self)
+        self.shortcut.ready.connect(self._on_shortcut_ready)
+        self.shortcut.activated.connect(self._on_shortcut)
+        self.shortcut.failed.connect(
+            lambda message: self._toast(
+                f"Raccourci global indisponible ({message}). F5 reste actif dans Chessio."
+            )
+        )
         self._show_empty()
         if offer_capture:
             QTimer.singleShot(500, self._offer_capture_mode)
@@ -518,6 +527,10 @@ class MainWindow(QMainWindow):
         new_game.setCursor(Qt.CursorShape.PointingHandCursor)
         new_game.clicked.connect(self._new_game)
         game.addWidget(new_game)
+        self.shortcut_label = QLabel("")
+        self.shortcut_label.setObjectName("Hint")
+        self.shortcut_label.setWordWrap(True)
+        game.addWidget(self.shortcut_label)
         self.game_box.setVisible(False)
         layout.addWidget(self.game_box)
         return frame
@@ -815,6 +828,19 @@ class MainWindow(QMainWindow):
             self.capture_source, self.phone_serial = "phone", ready[0].serial
             self._ask_color()
 
+    def _on_shortcut_ready(self, trigger: str) -> None:
+        key = trigger or "le raccourci choisi"
+        self.shortcut_label.setText(
+            f"Raccourci global : {key} capture la partie depuis n'importe quelle fenêtre "
+            "(F5 dans Chessio)."
+        )
+        self._toast(f"{key} : capture depuis la fenêtre de votre partie, sans revenir ici.")
+
+    def _on_shortcut(self) -> None:
+        """Raccourci global pressé (Chessio n'a pas le focus : on ne le lui prend pas)."""
+        if self.capture_source is not None:
+            self._capture()
+
     def _update_game_box(self) -> None:
         self.game_box.setVisible(self.capture_source is not None and self.my_color is not None)
 
@@ -922,6 +948,8 @@ class MainWindow(QMainWindow):
         self.turn.set_value(self.my_color)
         self.side_choice.set_value(self.my_color)
         self._update_game_box()
+        if QGuiApplication.platformName() != "offscreen":  # pas pendant les tests
+            self.shortcut.start()  # raccourci global (GNOME le fait confirmer la 1re fois)
         side = "Blancs" if self.my_color == chess.WHITE else "Noirs"
         self._toast(f"Mode capture : vous jouez les {side}. Appuyez sur F5 à votre tour.")
 
@@ -1546,6 +1574,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.window_capture.stop()  # ferme la session : GNOME retire son indicateur
+        self.shortcut.stop()
         self._next_generation()
         self.request_stop.emit()
         self.worker_thread.quit()

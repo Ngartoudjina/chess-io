@@ -105,6 +105,14 @@ ouvrez-la (Ctrl+O). Tout le reste est automatique :
 - **Le téléphone** branché en USB (débogage USB activé) : son écran est capturé à
   chaque appui sur F5.
 
+**Raccourci global** : en mode capture, **Ctrl+Alt+C** capture la partie depuis
+n'importe quelle fenêtre, celle de votre partie comprise, sans revenir à Chessio
+(F5 n'agit que dans Chessio, et recharge la page dans un navigateur). La première
+fois, GNOME demande de confirmer le raccourci ou d'en choisir un autre (portail
+GlobalShortcuts) ; il se modifie ensuite dans Paramètres → Applications → Chessio.
+Le camp joué se change à tout moment dans la carte « Capture » ; « Nouvelle
+partie » (Ctrl+N) recommence.
+
 Raccourcis : Ctrl+V coller, Ctrl+O ouvrir, W / B trait, F retourner l'échiquier,
 Espace approfondir, Échap arrêter, Ctrl+Maj+C copier la FEN. La FEN est aussi
 modifiable directement sous l'échiquier (Entrée pour analyser).
@@ -233,6 +241,8 @@ src/chessio/
                        interruptible, MultiPV, chances gain/nulle/perte (EF-08, EF-10)
   capture_fenetre.py   capture d'une fenêtre choisie (portail ScreenCast, PipeWire) ;
                        exécuté par le Python du système, piloté par ui/fenetre.py
+  raccourci_global.py  raccourci clavier global (portail GlobalShortcuts) ; Python du
+                       système, piloté par ui/raccourci.py
   ui/                  interface PySide6 : fenêtre, composants, style, travail en arrière-plan
                        (EF-01, EF-03, EF-07, EF-09, EF-11)
   __main__.py          ligne de commande

@@ -18,7 +18,10 @@ a = Analysis(
     # il doit rester un fichier source, hors de l'archive compilée.
     datas=collect_data_files("chessio")
     + collect_data_files("chess")
-    + [(str(ROOT / "src" / "chessio" / "capture_fenetre.py"), "chessio")],
+    + [
+        (str(ROOT / "src" / "chessio" / name), "chessio")
+        for name in ("capture_fenetre.py", "raccourci_global.py")
+    ],
     hiddenimports=["chessio.moteur.uci", "PySide6.QtSvg", "PySide6.QtDBus"],
     excludes=["tkinter", "pytest", "ruff"],
 )

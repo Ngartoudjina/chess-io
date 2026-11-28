@@ -109,3 +109,33 @@ def test_main_window_reads_the_chosen_window(monkeypatch):
     assert window.image is not None and window.image.shape == (240, 320, 3)
     window.close()
     assert not window.window_capture.running()
+
+
+@gstreamer
+def test_global_shortcut_triggers_a_capture(monkeypatch):
+    """Mode d'essai du raccourci global : un appui simulé déclenche la capture."""
+    import chess
+
+    from chessio.ui.app import create_app
+    from chessio.ui.window import MainWindow
+
+    app = create_app([])
+    window = MainWindow()
+    window.shortcut.trial = True
+    captures = []
+    monkeypatch.setattr(window, "_capture", lambda: captures.append(1))
+    window.capture_source, window.my_color = "window", chess.WHITE
+    window.shortcut.start()
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not window.shortcut.active:
+        app.processEvents()
+        time.sleep(0.01)
+    assert "Ctrl+Alt+C" in window.shortcut_label.text()
+    window.shortcut.simulate()
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not captures:
+        app.processEvents()
+        time.sleep(0.01)
+    assert captures == [1]
+    window.close()
+    assert not window.shortcut.running()
